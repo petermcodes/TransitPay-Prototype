@@ -18,15 +18,17 @@ import {
   Bell, LogOut, Menu, X, RefreshCw,
   Tag, FileText, Activity, User, Lock, Wallet
 } from 'lucide-react'
-import { adminService, type Terminal, type User as AppUser, type Driver, type FareRule, type Transaction, type ReportSummary } from './lib/admin'
+import { adminService, type Terminal, type User as AppUser, type Driver, type FareRule, type Transaction, type ReportSummary, type DiscountProgram, type CreateDiscountProgramData, type UpdateDiscountProgramData } from './lib/admin'
 import { authService } from './lib/auth'
 import { ToastContainer, useToast } from './components/Toast'
 import { DriverModal } from './components/DriverModal'
 import { TerminalModal } from './components/TerminalModal'
 import { FareRuleModal } from './components/FareRuleModal'
 import { DiscountTypeModal } from './components/DiscountTypeModal'
+import { DiscountProgramModal } from './components/DiscountProgramModal'
 import { TripsView } from './views/TripsView'
 import { DiscountTypesView } from './views/DiscountTypesView'
+import { DiscountProgramsView } from './views/DiscountProgramsView'
 import { DiscountApplicationsView } from './views/DiscountApplicationsView'
 import { TripMonitoringView } from './views/TripMonitoringView'
 import { PassengerDiscountsView } from './views/PassengerDiscountsView'
@@ -35,7 +37,7 @@ import { PassengerDiscountsView } from './views/PassengerDiscountsView'
 type AdminSection =
   | 'dashboard' | 'users' | 'drivers' | 'terminals'
   | 'fare-matrix' | 'transactions' | 'reports' | 'settings'
-  | 'trips' | 'discount-types' | 'discount-applications' | 'passenger-discounts' | 'trip-monitoring'
+  | 'trips' | 'discount-types' | 'discount-programs' | 'discount-applications' | 'passenger-discounts' | 'trip-monitoring'
 
 // ── Shared ─────────────────────────────────────────────────────────────────────
 
@@ -113,7 +115,8 @@ const navItems: { id: AdminSection; label: string; icon: React.ElementType }[] =
   { id: 'reports', label: 'Reports', icon: BarChart3 },
   { id: 'settings', label: 'Settings', icon: Settings },
   { id: 'trips', label: 'Trips', icon: Bus },
-  { id: 'discount-types', label: 'Discount Programs', icon: Tag },
+  { id: 'discount-types', label: 'Discount Types', icon: Tag },
+  { id: 'discount-programs', label: 'Discount Programs', icon: Tag },
   { id: 'discount-applications', label: 'Discount Apps', icon: FileText },
   { id: 'passenger-discounts', label: 'Passenger Discounts', icon: User },
   { id: 'trip-monitoring', label: 'Trip Monitor', icon: Activity },
@@ -1072,6 +1075,8 @@ export default function AdminApp() {
   const [editingTerminal, setEditingTerminal] = useState<Terminal | null>(null)
   const [editingFareRule, setEditingFareRule] = useState<FareRule | null>(null)
   const [isDiscountTypeModalOpen, setIsDiscountTypeModalOpen] = useState(false)
+  const [isDiscountProgramModalOpen, setIsDiscountProgramModalOpen] = useState(false)
+  const [editingDiscountProgram, setEditingDiscountProgram] = useState<DiscountProgram | null>(null)
 
   // Loading states
   const [driverLoading, setDriverLoading] = useState(false)
@@ -1294,6 +1299,33 @@ export default function AdminApp() {
     }
   }
 
+  // ── Handlers: Discount Programs ──────────────────────────────────────
+
+  /** Creates a discount program from the DiscountProgramModal. */
+  const handleAddDiscountProgram = async (data: CreateDiscountProgramData) => {
+    try {
+      await adminService.createDiscountProgram(data)
+      success('Discount program created successfully!')
+      setIsDiscountProgramModalOpen(false)
+      setEditingDiscountProgram(null)
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Failed to create discount program')
+    }
+  }
+
+  /** Updates the discount program currently being edited (`editingDiscountProgram`). */
+  const handleEditDiscountProgram = async (data: UpdateDiscountProgramData) => {
+    if (!editingDiscountProgram) return
+    try {
+      await adminService.updateDiscountProgram(editingDiscountProgram.discountProgramId, data)
+      success('Discount program updated successfully!')
+      setIsDiscountProgramModalOpen(false)
+      setEditingDiscountProgram(null)
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Failed to update discount program')
+    }
+  }
+
   if (authChecking) {
     return (
       <div className="flex h-full items-center justify-center bg-[#F0F4FF]">
@@ -1375,6 +1407,12 @@ export default function AdminApp() {
           {section === 'settings' && <SettingsView />}
           {section === 'trips' && <TripsView />}
           {section === 'discount-types' && <DiscountTypesView onAddDiscountType={() => setIsDiscountTypeModalOpen(true)} />}
+          {section === 'discount-programs' && (
+            <DiscountProgramsView
+              onAddDiscountProgram={() => { setEditingDiscountProgram(null); setIsDiscountProgramModalOpen(true) }}
+              onEditDiscountProgram={(p) => { setEditingDiscountProgram(p); setIsDiscountProgramModalOpen(true) }}
+            />
+          )}
           {section === 'discount-applications' && <DiscountApplicationsView />}
           {section === 'passenger-discounts' && <PassengerDiscountsView />}
           {section === 'trip-monitoring' && <TripMonitoringView />}
@@ -1424,6 +1462,26 @@ export default function AdminApp() {
             showError(err instanceof Error ? err.message : 'Failed to create discount type')
           }
         }}
+      />
+
+      <DiscountProgramModal
+        isOpen={isDiscountProgramModalOpen}
+        onClose={() => { setIsDiscountProgramModalOpen(false); setEditingDiscountProgram(null) }}
+        onSubmit={async (data) => {
+          if (editingDiscountProgram) {
+            await handleEditDiscountProgram(data)
+          } else {
+            await handleAddDiscountProgram(data)
+          }
+        }}
+        loading={false}
+        initialData={editingDiscountProgram ? {
+          name: editingDiscountProgram.name,
+          description: editingDiscountProgram.description ?? undefined,
+          discountPercentage: editingDiscountProgram.discountPercentage,
+          requiresApproval: editingDiscountProgram.requiresApproval,
+          validityMonths: editingDiscountProgram.validityMonths,
+        } : undefined}
       />
 
       {/* Toast Notifications */}

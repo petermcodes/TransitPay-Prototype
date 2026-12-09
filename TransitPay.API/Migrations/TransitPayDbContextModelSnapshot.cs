@@ -252,6 +252,10 @@ namespace TransitPay.API.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at");
 
+                    b.Property<int?>("ValidityMonths")
+                        .HasColumnType("integer")
+                        .HasColumnName("validity_months");
+
                     b.HasKey("DiscountProgramId");
 
                     b.HasIndex("DiscountTypeId");

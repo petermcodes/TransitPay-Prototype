@@ -96,7 +96,11 @@ function DriverLogin({ go, onTripStatusChecked }: { go: (s: DScreen) => void; on
       // Always go to home - no auto-redirect to scanner
       go('home')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Login failed')
+      // Network failures keep their own message; every other login failure
+      // surfaces as the fixed password message (the API returns a generic,
+      // enumeration-safe error for all failed logins).
+      const message = err instanceof Error ? err.message : ''
+      setError(message === 'Network error' || message === 'Failed to fetch' ? message : 'Your password is incorrect!')
     } finally {
       setLoading(false)
     }

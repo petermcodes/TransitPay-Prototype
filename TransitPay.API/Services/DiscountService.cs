@@ -187,6 +187,12 @@ public class DiscountService : IDiscountService
             throw new InvalidOperationException("Discount percentage must be between 0 and 100.");
         }
 
+        // Validate validity period (null = discounts granted under this program never expire)
+        if (discountProgram.ValidityMonths is < 1 || discountProgram.ValidityMonths > 120)
+        {
+            throw new InvalidOperationException("Validity months must be between 1 and 120, or omitted for no expiry.");
+        }
+
         discountProgram.CreatedAt = DateTime.UtcNow;
         discountProgram.IsActive = true;
 
@@ -215,13 +221,21 @@ public class DiscountService : IDiscountService
             throw new InvalidOperationException("Discount percentage must be between 0 and 100.");
         }
 
+        // Validate validity period (null = discounts granted under this program never expire)
+        if (discountProgram.ValidityMonths is < 1 || discountProgram.ValidityMonths > 120)
+        {
+            throw new InvalidOperationException("Validity months must be between 1 and 120, or omitted for no expiry.");
+        }
+
         // Update properties.
-        // NOTE: Existing PassengerDiscount rows preserve their own snapshotted percentage,
-        // so changing the program percentage only affects future approvals.
+        // NOTE: Existing PassengerDiscount rows preserve their own snapshotted percentage
+        // and expiry date, so changing the program percentage or validity only affects
+        // future approvals.
         existingProgram.Name = discountProgram.Name;
         existingProgram.Description = discountProgram.Description;
         existingProgram.DiscountPercentage = discountProgram.DiscountPercentage;
         existingProgram.RequiresApproval = discountProgram.RequiresApproval;
+        existingProgram.ValidityMonths = discountProgram.ValidityMonths;
         existingProgram.UpdatedAt = DateTime.UtcNow;
 
         await _dbContext.SaveChangesAsync();
@@ -603,22 +617,25 @@ public class DiscountService : IDiscountService
 
     /// <summary>
     /// Materializes a PassengerDiscount from an approved application.
-    /// The discount percentage is snapshotted so future program changes do not affect this passenger.
+    /// The discount percentage and expiry are snapshotted so future program
+    /// changes do not affect this passenger.
     /// </summary>
     private async Task<PassengerDiscount> MaterializePassengerDiscountAsync(
         DiscountApplication application, int? approvedBy, decimal snapshotPercentage, string programName)
     {
         // Ensure a discount program exists for this application. If none is linked,
-        // resolve one by name or create a new one.
+        // resolve one by name or create a new one. The resolved program's validity
+        // period determines the discount's expiry (null = never expires).
+        DiscountProgram? discountProgram = null;
         int? discountProgramId = application.DiscountProgramId;
 
         if (discountProgramId == null)
         {
-            var existingProgram = await _dbContext.DiscountPrograms
+            discountProgram = await _dbContext.DiscountPrograms
                 .FirstOrDefaultAsync(dp => dp.Name == programName);
-            if (existingProgram != null)
+            if (discountProgram != null)
             {
-                discountProgramId = existingProgram.DiscountProgramId;
+                discountProgramId = discountProgram.DiscountProgramId;
             }
             else
             {
@@ -635,7 +652,18 @@ public class DiscountService : IDiscountService
                 _dbContext.DiscountPrograms.Add(newProgram);
                 await _dbContext.SaveChangesAsync();
                 discountProgramId = newProgram.DiscountProgramId;
+                discountProgram = newProgram;
             }
+        }
+        else if (application.DiscountProgram != null)
+        {
+            // Navigation already loaded by ApproveDiscountApplicationAsync.
+            discountProgram = application.DiscountProgram;
+        }
+        else
+        {
+            discountProgram = await _dbContext.DiscountPrograms
+                .FirstOrDefaultAsync(dp => dp.DiscountProgramId == discountProgramId);
         }
 
         var passengerDiscount = new PassengerDiscount
@@ -646,14 +674,19 @@ public class DiscountService : IDiscountService
             Status = PassengerDiscountStatus.Active,
             ApprovedBy = approvedBy,
             ApprovedAt = DateTime.UtcNow,
-            CreatedAt = DateTime.UtcNow
+            CreatedAt = DateTime.UtcNow,
+            // Snapshot the expiry from the program's configured validity period
+            // (null validity = the discount never expires).
+            ExpiresAt = discountProgram?.ValidityMonths is int validityMonths
+                ? DateTime.UtcNow.AddMonths(validityMonths)
+                : null
         };
 
         _dbContext.PassengerDiscounts.Add(passengerDiscount);
         await _dbContext.SaveChangesAsync();
 
-        _logger.LogInformation("Passenger discount {PassengerDiscountId} materialized for card {CardId} at {Percentage}%",
-            passengerDiscount.PassengerDiscountId, application.CardId, snapshotPercentage);
+        _logger.LogInformation("Passenger discount {PassengerDiscountId} materialized for card {CardId} at {Percentage}% (expires at: {ExpiresAt})",
+            passengerDiscount.PassengerDiscountId, application.CardId, snapshotPercentage, passengerDiscount.ExpiresAt);
 
         return passengerDiscount;
     }
