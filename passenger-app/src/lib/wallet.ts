@@ -117,4 +117,29 @@ export const walletService = {
       pagination: response.pagination,
     };
   },
+
+  async getAllTransactions(cardId: number): Promise<Transaction[]> {
+    const all: Transaction[] = [];
+    let page = 1;
+    // eslint-disable-next-line no-constant-condition
+    while (true) {
+      const { data, pagination } = await this.getTransactions(cardId, page, 100);
+      all.push(...data);
+      if (page >= pagination.totalPages || data.length === 0) break;
+      page++;
+    }
+    return all;
+  },
+
+  async clearTransactions(cardId: number): Promise<{ clearedCount: number }> {
+    const token = authService.getToken();
+    const response = await api.delete<{ success: boolean; message?: string; clearedCount?: number }>(
+      `/api/transactions/${cardId}`,
+      token || undefined
+    );
+    if (!response.success) {
+      throw new Error(response.message || 'Failed to clear transaction history');
+    }
+    return { clearedCount: response.clearedCount ?? 0 };
+  },
 };

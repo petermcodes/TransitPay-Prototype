@@ -166,4 +166,47 @@ public class TransactionsController : ControllerBase
             pagination = new { page, pageSize, total, totalPages = (int)Math.Ceiling(total / (double)pageSize) }
         });
     }
+
+    /// <summary>
+    /// Soft-deletes (clears) all transaction history for a card. Passengers may only clear
+    /// their own card's history; Admins and Drivers may clear any card's history for
+    /// operational purposes. Rows are retained in the database (DeletedAt is set) for audit.
+    /// </summary>
+    [HttpDelete("{cardId}")]
+    public async Task<IActionResult> ClearTransactions(int cardId)
+    {
+        var userId = User.GetAuthenticatedUserId();
+        if (userId == null)
+        {
+            return Unauthorized(new { success = false, message = "User not authenticated." });
+        }
+
+        var isAdmin = User.IsInRole(nameof(RoleName.Admin));
+        var isDriver = User.IsInRole(nameof(RoleName.Driver));
+
+        if (!isAdmin && !isDriver)
+        {
+            var card = await _dbContext.Cards
+                .FirstOrDefaultAsync(c => c.CardId == cardId);
+
+            if (card == null || card.UserId != userId.Value)
+            {
+                return NotFound(new { success = false, message = "Transactions not found." });
+            }
+        }
+
+        var now = DateTime.UtcNow;
+        var clearedCount = await _dbContext.Transactions
+            .Where(t => t.CardId == cardId && t.DeletedAt == null)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(t => t.DeletedAt, now)
+                .SetProperty(t => t.UpdatedAt, now));
+
+        return Ok(new
+        {
+            success = true,
+            message = "Transaction history cleared successfully.",
+            clearedCount
+        });
+    }
 }

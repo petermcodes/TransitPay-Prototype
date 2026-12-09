@@ -311,7 +311,8 @@ public class DiscountController : ControllerBase
                 Name = request.Name,
                 Description = request.Description,
                 DiscountPercentage = request.DiscountPercentage,
-                RequiresApproval = request.RequiresApproval
+                RequiresApproval = request.RequiresApproval,
+                ValidityMonths = request.ValidityMonths
             };
 
             var created = await _discountService.CreateDiscountProgramAsync(discountProgram);
@@ -328,6 +329,7 @@ public class DiscountController : ControllerBase
                     created.DiscountPercentage,
                     created.IsActive,
                     created.RequiresApproval,
+                    created.ValidityMonths,
                     created.CreatedAt
                 }
             });
@@ -363,7 +365,8 @@ public class DiscountController : ControllerBase
                 Name = request.Name,
                 Description = request.Description,
                 DiscountPercentage = request.DiscountPercentage,
-                RequiresApproval = request.RequiresApproval
+                RequiresApproval = request.RequiresApproval,
+                ValidityMonths = request.ValidityMonths
             };
 
             var updated = await _discountService.UpdateDiscountProgramAsync(discountProgramId, discountProgram);
@@ -380,6 +383,7 @@ public class DiscountController : ControllerBase
                     updated.DiscountPercentage,
                     updated.IsActive,
                     updated.RequiresApproval,
+                    updated.ValidityMonths,
                     updated.UpdatedAt
                 }
             });
@@ -492,6 +496,7 @@ public class DiscountController : ControllerBase
                     dp.DiscountPercentage,
                     dp.IsActive,
                     dp.RequiresApproval,
+                    dp.ValidityMonths,
                     dp.CreatedAt,
                     dp.UpdatedAt
                 })
@@ -532,6 +537,7 @@ public class DiscountController : ControllerBase
                     discountProgram.DiscountPercentage,
                     discountProgram.IsActive,
                     discountProgram.RequiresApproval,
+                    discountProgram.ValidityMonths,
                     discountProgram.CreatedAt,
                     discountProgram.UpdatedAt
                 }
@@ -584,6 +590,7 @@ public class DiscountController : ControllerBase
                     discountTypeName = activeDiscount.DiscountProgram?.Name,
                     discountPercentage = activeDiscount.DiscountPercentage,
                     activeDiscount.Status,
+                    activeDiscount.ExpiresAt,
                     activeDiscount.ApprovedBy,
                     activeDiscount.ApprovedAt,
                     activeDiscount.CreatedAt
@@ -1067,6 +1074,13 @@ public class CreateDiscountProgramRequest
 
     /// <summary>Whether applications for this program require admin approval.</summary>
     public bool RequiresApproval { get; set; } = true;
+
+    /// <summary>
+    /// How many months an approved discount under this program remains valid.
+    /// Omit (null) for discounts that never expire. Range: 1-120.
+    /// </summary>
+    [Range(1, 120, ErrorMessage = "Validity months must be between 1 and 120, or omitted for no expiry.")]
+    public int? ValidityMonths { get; set; }
 }
 
 /// <summary>
@@ -1090,6 +1104,13 @@ public class UpdateDiscountProgramRequest
 
     /// <summary>Whether applications for this program require admin approval.</summary>
     public bool RequiresApproval { get; set; } = true;
+
+    /// <summary>
+    /// How many months an approved discount under this program remains valid.
+    /// Omit (null) for discounts that never expire. Range: 1-120.
+    /// </summary>
+    [Range(1, 120, ErrorMessage = "Validity months must be between 1 and 120, or omitted for no expiry.")]
+    public int? ValidityMonths { get; set; }
 }
 
 #endregion

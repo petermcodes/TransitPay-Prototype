@@ -8,6 +8,11 @@ export interface DiscountType {
   discountPercentage: number;
   isActive: boolean;
   requiresApproval: boolean;
+  /**
+   * When the passenger's active discount expires (ISO string, returned by
+   * /api/Discount/active/{cardId}). Absent/null for non-expiring discounts.
+   */
+  expiresAt?: string | null;
 }
 
 export interface DiscountApplication {
@@ -111,6 +116,7 @@ export const discountService = {
           discountTypeName?: string; 
           discountPercentage?: number;
           status?: string;  // 'Active', 'Expired', 'Revoked'
+          expiresAt?: string | null;
         } | null 
       }>(
         `/api/Discount/active/${cardId}`,
@@ -135,7 +141,8 @@ export const discountService = {
         name: response.data.discountTypeName,
         discountPercentage: response.data.discountPercentage || 0,
         isActive: true,
-        requiresApproval: false
+        requiresApproval: false,
+        expiresAt: response.data.expiresAt ?? undefined
       };
     } catch {
       return null;

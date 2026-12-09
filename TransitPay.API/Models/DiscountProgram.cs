@@ -52,6 +52,14 @@ public class DiscountProgram
     [Column("requires_approval")]
     public bool RequiresApproval { get; set; } = true;
 
+    /// <summary>
+    /// How many months an approved discount under this program remains valid.
+    /// Null means discounts granted under this program never expire.
+    /// Snapshot at approval time: PassengerDiscount.ExpiresAt is computed from this value.
+    /// </summary>
+    [Column("validity_months")]
+    public int? ValidityMonths { get; set; }
+
     /// <summary>When the discount program was created (UTC).</summary>
     [Column("created_at")]
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

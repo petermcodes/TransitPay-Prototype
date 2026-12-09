@@ -14,7 +14,7 @@ import {
   Bus, CreditCard, Phone, Lock, Plus, LogOut, Copy,
   CheckCircle, AlertCircle, Clock, TrendingUp, Bell,
   Shield, HelpCircle, ChevronDown, RefreshCw, Zap,
-  FileText, Upload, X, Check, Download, MapPin
+  FileText, Upload, X, Check, Download, MapPin, Trash2
 } from 'lucide-react'
 import { authService, type User as UserType } from './lib/auth'
 import { qrService } from './lib/payment'
@@ -124,6 +124,72 @@ function formatTxDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
+/** Escapes a single CSV field, quoting it when it contains commas/quotes/newlines. */
+function csvEscape(value: unknown): string {
+  if (value === null || value === undefined) return ''
+  const s = String(value)
+  if (/[",\n\r]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`
+  }
+  return s
+}
+
+/** Builds a clean CSV string from a list of transactions. */
+function buildTransactionsCsv(transactions: Transaction[]): string {
+  const headers = [
+    'Date', 'Time', 'Transaction ID', 'Type', 'Description', 'Status',
+    'Amount (PHP)', 'Remaining Balance (PHP)', 'Origin', 'Destination',
+    'Reference No.', 'Driver',
+  ]
+  const rows = transactions.map(tx => {
+    const d = new Date(tx.createdAt)
+    return [
+      d.toLocaleDateString('en-US', { year: 'numeric', month: '2-digit', day: '2-digit' }),
+      d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }),
+      tx.transactionId,
+      tx.transactionType,
+      tx.transactionName,
+      tx.status || 'completed',
+      tx.amount.toFixed(2),
+      (tx.remainingBalance ?? '').toString() === '' ? '' : (tx.remainingBalance as number).toFixed(2),
+      tx.originTerminalName || '',
+      tx.destinationTerminalName || '',
+      tx.transactionReferenceNumber || '',
+      tx.driverName || '',
+    ].map(csvEscape).join(',')
+  })
+  return [headers.join(','), ...rows].join('\r\n')
+}
+
+/** Triggers a file download, preferring the Web Share API on mobile when available. */
+async function downloadCsvFile(filename: string, content: string): Promise<void> {
+  const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' })
+  const nav = navigator as Navigator & {
+    canShare?: (data: { files?: File[] }) => boolean
+    share?: (data: { files?: File[]; title?: string }) => Promise<void>
+  }
+  if (typeof nav.share === 'function' && typeof nav.canShare === 'function') {
+    const file = new File([blob], filename, { type: 'text/csv' })
+    try {
+      if (nav.canShare({ files: [file] })) {
+        await nav.share({ files: [file], title: filename })
+        return
+      }
+    } catch {
+      // Fall through to anchor download
+    }
+  }
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.style.display = 'none'
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
+}
+
 // ── SPLASH ────────────────────────────────────────────────────────────────────
 
 /** Branded splash screen; auto-advances after ~2 seconds. */
@@ -218,7 +284,11 @@ function LoginScreen({ go }: { go: (s: Screen) => void }) {
       await authService.login({ username: mobile, password: pass })
       go('home')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Login failed')
+      // Network failures keep their own message; every other login failure
+      // surfaces as the fixed password message (the API returns a generic,
+      // enumeration-safe error for all failed logins).
+      const message = err instanceof Error ? err.message : ''
+      setError(message === 'Network error' || message === 'Failed to fetch' ? message : 'Your password is incorrect!')
     } finally {
       setLoading(false)
     }
@@ -476,6 +546,21 @@ function TransitCardNotFound({ go }: { go: (s: Screen) => void }) {
 
 // ── HOME ──────────────────────────────────────────────────────────────────────
 
+/** Formats the time remaining before a discount expiry as a compact countdown (e.g. "3d 04:12:31", "04:12:31", or "Expired"). */
+function formatDiscountCountdown(remainingMs: number): string {
+  if (remainingMs <= 0) return 'Expired'
+  const totalSeconds = Math.floor(remainingMs / 1000)
+  const days = Math.floor(totalSeconds / 86400)
+  const hms = [
+    Math.floor((totalSeconds % 86400) / 3600),
+    Math.floor((totalSeconds % 3600) / 60),
+    totalSeconds % 60,
+  ]
+    .map((n) => String(n).padStart(2, '0'))
+    .join(':')
+  return days > 0 ? `${days}d ${hms}` : hms
+}
+
 /**
  * Passenger home dashboard.
  *
@@ -547,6 +632,28 @@ function HomeScreen({ go, cardId, onNavigateToDetail }: { go: (s: Screen) => voi
     load()
   }, [cardId])
 
+  // ── Discount expiry countdown (ticks every second while an expiring discount is shown) ──
+  const discountExpiryIso = discountType?.expiresAt || null
+  const [countdownNow, setCountdownNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!discountExpiryIso) return
+    setCountdownNow(Date.now())
+    const expiryMs = new Date(discountExpiryIso).getTime()
+    const timer = setInterval(() => {
+      const now = Date.now()
+      setCountdownNow(now)
+      if (now >= expiryMs) clearInterval(timer) // stop ticking once expired; display stays "Expired"
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [discountExpiryIso])
+
+  const discountRemainingMs = discountExpiryIso ? new Date(discountExpiryIso).getTime() - countdownNow : null
+  const discountExpirySoon =
+    discountRemainingMs !== null && discountRemainingMs > 0 && discountRemainingMs <= 7 * 24 * 60 * 60 * 1000
+  const discountExpired = discountRemainingMs !== null && discountRemainingMs <= 0
+  const discountDaysLeft = discountRemainingMs !== null ? Math.ceil(discountRemainingMs / 86400000) : null
+
   const [user, setUser] = useState<UserType | null>(null)
   
   useEffect(() => {
@@ -589,7 +696,17 @@ function HomeScreen({ go, cardId, onNavigateToDetail }: { go: (s: Screen) => voi
                 </div>
                 <span className="font-poppins font-bold text-white text-sm">TransitPay</span>
               </div>
-              <span className="text-xs text-white/80 bg-white/20 px-2 py-1 rounded-full">{theme.label}</span>
+              {discountExpiryIso ? (
+                <div className="flex flex-col items-end gap-1">
+                  <span className="text-xs text-white/80 bg-white/20 px-2 py-1 rounded-full">{theme.label}</span>
+                  <span className="text-[10px] font-mono text-white/90 bg-white/20 px-2 py-0.5 rounded-full flex items-center gap-1">
+                    <Clock size={10} />
+                    {formatDiscountCountdown(discountRemainingMs ?? 0)}
+                  </span>
+                </div>
+              ) : (
+                <span className="text-xs text-white/80 bg-white/20 px-2 py-1 rounded-full">{theme.label}</span>
+              )}
             </div>
             <p className="text-xs text-white/70 font-mono mt-1">
               {cardInfo.maskedCardNumber || '•••• •••• •••• ••••'}
@@ -645,6 +762,28 @@ function HomeScreen({ go, cardId, onNavigateToDetail }: { go: (s: Screen) => voi
               <QrCode size={14} />
             </Btn>
           </div>
+        </div>
+      )}
+
+      {/* Discount expiry notice */}
+      {discountExpirySoon && discountExpiryIso && (
+        <div className="mx-4 mt-3 bg-amber-50 border border-amber-200 rounded-2xl p-3 flex items-start gap-2">
+          <AlertCircle size={16} className="text-amber-500 shrink-0 mt-0.5" />
+          <p className="text-xs text-amber-700 leading-relaxed">
+            Your <span className="font-semibold">{discountType?.name || theme.label}</span> discount expires on{' '}
+            <span className="font-semibold">
+              {new Date(discountExpiryIso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}
+            </span>{' '}
+            — {discountDaysLeft} {discountDaysLeft === 1 ? 'day' : 'days'} left. Renew early to keep your discounted fares.
+          </p>
+        </div>
+      )}
+      {discountExpired && (
+        <div className="mx-4 mt-3 bg-red-50 border border-red-200 rounded-2xl p-3 flex items-start gap-2">
+          <AlertCircle size={16} className="text-red-500 shrink-0 mt-0.5" />
+          <p className="text-xs text-red-700 leading-relaxed">
+            Your <span className="font-semibold">{discountType?.name || theme.label}</span> discount has expired. Apply again from the Discounts page to restore your discounted fares.
+          </p>
         </div>
       )}
 
@@ -742,6 +881,8 @@ function WalletScreen({ go, cardId, onSelectTx }: { go: (s: Screen) => void; car
   const [transactions, setTransactions] = useState<Transaction[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [downloading, setDownloading] = useState(false)
+  const [clearing, setClearing] = useState(false)
 
   useEffect(() => {
     if (cardId === null) {
@@ -769,6 +910,42 @@ function WalletScreen({ go, cardId, onSelectTx }: { go: (s: Screen) => void; car
 
   const stats = computeWalletStats(transactions)
   const filtered = filter === 'all' ? transactions : transactions.filter(t => formatTxType(t.transactionType) === filter)
+
+  const handleDownload = async () => {
+    if (cardId === null || downloading) return
+    setDownloading(true)
+    try {
+      const all = await walletService.getAllTransactions(cardId)
+      if (all.length === 0) {
+        alert('No transactions to download.')
+        return
+      }
+      const csv = buildTransactionsCsv(all)
+      const stamp = new Date().toISOString().slice(0, 10)
+      const filename = `TransitPay_History_Card${cardId}_${stamp}.csv`
+      await downloadCsvFile(filename, csv)
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to download history')
+    } finally {
+      setDownloading(false)
+    }
+  }
+
+  const handleClear = async () => {
+    if (cardId === null || clearing) return
+    const ok = window.confirm('Clear all transaction history for this card? This cannot be undone.')
+    if (!ok) return
+    setClearing(true)
+    try {
+      const { clearedCount } = await walletService.clearTransactions(cardId)
+      setTransactions([])
+      alert(`Cleared ${clearedCount} transaction(s).`)
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to clear history')
+    } finally {
+      setClearing(false)
+    }
+  }
 
   return (
     <div className="flex-1 flex flex-col bg-[#F0F4FF] overflow-y-auto mobile-scroll">
@@ -836,7 +1013,25 @@ function WalletScreen({ go, cardId, onSelectTx }: { go: (s: Screen) => void; car
 
       {/* Transaction list */}
       <div className="px-4 mt-3 mb-4 flex flex-col gap-2">
-        <p className="font-poppins font-semibold text-sm text-slate-700">Transaction History</p>
+        <div className="flex items-center justify-between">
+          <p className="font-poppins font-semibold text-sm text-slate-700">Transaction History</p>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleDownload}
+              disabled={downloading || loading || transactions.length === 0}
+              className="flex items-center gap-1 text-xs font-medium text-blue-600 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <Download size={14} /> {downloading ? 'Downloading…' : 'Download'}
+            </button>
+            <button
+              onClick={handleClear}
+              disabled={clearing || loading || transactions.length === 0}
+              className="flex items-center gap-1 text-xs font-medium text-red-600 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <Trash2 size={14} /> {clearing ? 'Clearing…' : 'Clear'}
+            </button>
+          </div>
+        </div>
         {loading ? (
           <div className="flex items-center justify-center py-8">
             <RefreshCw size={24} className="text-blue-400 animate-spin" />
