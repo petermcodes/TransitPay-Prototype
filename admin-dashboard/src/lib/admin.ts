@@ -103,6 +103,38 @@ export interface DiscountType {
 }
 
 /**
+ * A configurable discount program (e.g., Student 20% for 6 months).
+ * Programs can have a validity period after which the discount expires.
+ */
+export interface DiscountProgram {
+  discountProgramId: number;
+  name: string;
+  description: string | null;
+  discountPercentage: number;
+  isActive: boolean;
+  requiresApproval: boolean;
+  validityMonths: number | null;
+  createdAt: string;
+  updatedAt: string | null;
+}
+
+export interface CreateDiscountProgramData {
+  name: string;
+  description?: string;
+  discountPercentage: number;
+  requiresApproval: boolean;
+  validityMonths?: number;
+}
+
+export interface UpdateDiscountProgramData {
+  name: string;
+  description?: string;
+  discountPercentage: number;
+  requiresApproval: boolean;
+  validityMonths?: number;
+}
+
+/**
  * A passenger's discount application (approval workflow).
  */
 export interface DiscountApplication {
@@ -812,6 +844,99 @@ export const adminService = {
     );
     if (!response.success) {
       throw new Error(response.message || 'Failed to remove discount');
+    }
+  },
+
+  // ── Discount Program Management (Admin) ─────────────────────────────────
+
+  /**
+   * Lists all discount programs (active and inactive).
+   */
+  async getDiscountPrograms(): Promise<DiscountProgram[]> {
+    const token = authService.getToken();
+    const response = await api.get<ApiResponseWithMessage<DiscountProgram[]>>(
+      '/api/discount/programs',
+      token || undefined
+    );
+    if (!response.success) {
+      throw new Error(response.message || 'Failed to get discount programs');
+    }
+    return response.data;
+  },
+
+  /**
+   * Creates a new discount program.
+   */
+  async createDiscountProgram(data: CreateDiscountProgramData): Promise<DiscountProgram> {
+    const token = authService.getToken();
+    const response = await api.post<ApiResponseWithMessage<DiscountProgram>>(
+      '/api/discount/programs',
+      data,
+      token || undefined
+    );
+    if (!response.success) {
+      throw new Error(response.message || 'Failed to create discount program');
+    }
+    return response.data;
+  },
+
+  /**
+   * Updates an existing discount program.
+   */
+  async updateDiscountProgram(discountProgramId: number, data: UpdateDiscountProgramData): Promise<DiscountProgram> {
+    const token = authService.getToken();
+    const response = await api.put<ApiResponseWithMessage<DiscountProgram>>(
+      `/api/discount/programs/${discountProgramId}`,
+      data,
+      token || undefined
+    );
+    if (!response.success) {
+      throw new Error(response.message || 'Failed to update discount program');
+    }
+    return response.data;
+  },
+
+  /**
+   * Deactivates a discount program.
+   */
+  async deactivateDiscountProgram(discountProgramId: number): Promise<void> {
+    const token = authService.getToken();
+    const response = await api.post<{ success: boolean; message?: string }>(
+      `/api/discount/programs/${discountProgramId}/deactivate`,
+      {},
+      token || undefined
+    );
+    if (!response.success) {
+      throw new Error(response.message || 'Failed to deactivate discount program');
+    }
+  },
+
+  /**
+   * Activates a discount program.
+   */
+  async activateDiscountProgram(discountProgramId: number): Promise<void> {
+    const token = authService.getToken();
+    const response = await api.post<{ success: boolean; message?: string }>(
+      `/api/discount/programs/${discountProgramId}/activate`,
+      {},
+      token || undefined
+    );
+    if (!response.success) {
+      throw new Error(response.message || 'Failed to activate discount program');
+    }
+  },
+
+  /**
+   * Deletes (soft-deletes) a discount program.
+   */
+  async deleteDiscountProgram(discountProgramId: number): Promise<void> {
+    const token = authService.getToken();
+    const response = await api.delete<{ success: boolean; message?: string }>(
+      `/api/discount/programs/${discountProgramId}`,
+      token || undefined
+    );
+    if (!response.success) {
+      throw new Error(response.message || 'Failed to delete discount program');
     }
   },
 };
